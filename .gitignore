@@ -1,0 +1,47 @@
+node_modules/
+dist/
+dist-types/
+target/
+.DS_Store
+
+# Local databases and application runtime data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+runtime-data/
+app-data/
+
+# Test output, logs, and caches
+coverage/
+.vite/
+.cache/
+.turbo/
+.eslintcache
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.tsbuildinfo
+
+# Local environment, tokens, credentials, and keys
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.token
+credentials.json
+secrets.json
+
+# Editor and operating-system state
+.idea/
+.vscode/
+*.swp
+*.swo
+Thumbs.db

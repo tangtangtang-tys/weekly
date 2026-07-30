@@ -1,0 +1,7 @@
+node_modules
+dist
+dist-types
+target
+*.tsbuildinfo
+pnpm-lock.yaml
+docs

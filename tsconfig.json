@@ -1,0 +1,13 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/domain" },
+    { "path": "packages/repository-contracts" },
+    { "path": "packages/local-sqlite" },
+    { "path": "packages/ai" },
+    { "path": "packages/sync" },
+    { "path": "packages/editor" },
+    { "path": "packages/secure-credential" },
+    { "path": "apps/desktop" }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "@weekly/editor",
+  "version": "0.0.1",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@tiptap/core": "^3.0.9",
+    "@tiptap/starter-kit": "^3.0.9"
+  }
+}

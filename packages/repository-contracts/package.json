@@ -1,0 +1,12 @@
+{
+  "name": "@weekly/repository-contracts",
+  "version": "0.0.1",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./contract": "./src/contract.ts"
+  },
+  "dependencies": {
+    "@weekly/domain": "workspace:*"
+  }
+}

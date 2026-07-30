@@ -1,0 +1,17 @@
+{
+  "name": "@weekly/local-sqlite",
+  "version": "0.0.1",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@tauri-apps/plugin-sql": "^2.3.0",
+    "@weekly/domain": "workspace:*",
+    "@weekly/repository-contracts": "workspace:*",
+    "sql.js": "^1.13.0"
+  },
+  "devDependencies": {
+    "@types/sql.js": "^1.4.9"
+  }
+}

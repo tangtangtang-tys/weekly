@@ -1,0 +1,15 @@
+{
+  "default": {
+    "identifier": "default",
+    "description": "Local desktop capability",
+    "local": true,
+    "windows": ["main"],
+    "permissions": [
+      "core:default",
+      "sql:default",
+      "sql:allow-execute",
+      "sql:allow-select",
+      "sql:allow-load"
+    ]
+  }
+}
