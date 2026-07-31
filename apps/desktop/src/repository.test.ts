@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { shallowRef } from "vue";
 import { createWorkEntry } from "@weekly/domain";
-import { MemoryWorkEntryRepository } from "@weekly/repository-contracts";
+import {
+  MemoryWeeklyReportRepository,
+  MemoryWorkEntryRepository,
+} from "@weekly/repository-contracts";
 import { createRepository, detectRepositoryMode } from "./repository";
 
 describe("runtime repository selection", () => {
@@ -11,10 +14,14 @@ describe("runtime repository selection", () => {
   });
 
   it("uses only the runtime-selected factory", async () => {
-    const memory = vi.fn(() => new MemoryWorkEntryRepository());
+    const memory = vi.fn(() => ({
+      repository: new MemoryWorkEntryRepository(),
+      reportRepository: new MemoryWeeklyReportRepository(),
+    }));
     const sqlite = vi.fn(async () => ({
       repository: new MemoryWorkEntryRepository(),
-      schemaVersion: 1,
+      reportRepository: new MemoryWeeklyReportRepository(),
+      schemaVersion: 2,
     }));
 
     expect((await createRepository("memory", { memory, sqlite })).mode).toBe(
@@ -25,12 +32,15 @@ describe("runtime repository selection", () => {
 
     const sqliteContext = await createRepository("sqlite", { memory, sqlite });
     expect(sqliteContext.mode).toBe("sqlite");
-    expect(sqliteContext.schemaVersion).toBe(1);
+    expect(sqliteContext.schemaVersion).toBe(2);
     expect(sqlite).toHaveBeenCalledOnce();
   });
 
   it("reports a clear error when the Tauri SQLite factory fails", async () => {
-    const memory = vi.fn(() => new MemoryWorkEntryRepository());
+    const memory = vi.fn(() => ({
+      repository: new MemoryWorkEntryRepository(),
+      reportRepository: new MemoryWeeklyReportRepository(),
+    }));
     const sqlite = vi
       .fn()
       .mockRejectedValue(new Error("plugin command failed"));

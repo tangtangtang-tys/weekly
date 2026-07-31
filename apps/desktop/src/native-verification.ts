@@ -43,7 +43,7 @@ export async function runNativeVerification(
   const result: NativeVerificationResult = {
     phase,
     repositoryMode: "sqlite",
-    migrationApplied: schemaVersion === 1,
+    migrationApplied: schemaVersion === 2,
     ...environment,
     ...credential,
   };

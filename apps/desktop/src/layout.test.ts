@@ -28,7 +28,10 @@ describe("desktop window layout", () => {
 
   it("keeps the records pane constrained without page-level horizontal scroll", () => {
     const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
-    expect(css).toContain("min-width: 300px");
+    expect(css).toContain("min-width: 320px");
+    expect(css).toContain("min-width: 560px");
+    expect(css).toContain("@media (max-width: 1199px)");
+    expect(css).toContain('data-compact-pane="records"');
     expect(css).toContain("overflow: hidden");
     expect(css).toContain("grid-template-columns: 220px minmax(0, 1fr)");
   });

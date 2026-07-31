@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { createWorkEntry, updateWorkEntry } from "@weekly/domain";
+import {
+  createWorkEntry,
+  generateWeeklyReport,
+  getWeekInfo,
+  updateWorkEntry,
+} from "@weekly/domain";
 import { verifyWorkEntryRepository } from "@weekly/repository-contracts/contract";
+import { verifyWeeklyReportRepository } from "@weekly/repository-contracts/report-contract";
 import {
   backupDatabase,
   migrate,
   restoreDatabase,
+  schemaMigrations,
   SqliteWorkEntryRepository,
+  SqliteWeeklyReportRepository,
+  type SqliteDriver,
 } from "./index";
 import { SqlJsDriver } from "./sqljs-driver";
 
@@ -27,11 +36,11 @@ describe("SqliteWorkEntryRepository contract", () => {
     const versions = await target.select<{ version: number }>(
       "SELECT version FROM schema_migrations",
     );
-    expect(versions).toEqual([{ version: 1 }]);
+    expect(versions).toEqual([{ version: 1 }, { version: 2 }]);
     const counts = await target.select<{ count: number }>(
       "SELECT COUNT(*) AS count FROM schema_migrations",
     );
-    expect(counts[0]?.count).toBe(1);
+    expect(counts[0]?.count).toBe(2);
   });
 
   it("persists create, update, query, soft-delete, and restore across restarts", async () => {
@@ -86,6 +95,88 @@ describe("SqliteWorkEntryRepository contract", () => {
     });
     expect(
       await thirdDriver.select("SELECT version FROM schema_migrations"),
+    ).toEqual([{ version: 1 }, { version: 2 }]);
+  });
+});
+
+describe("SqliteWeeklyReportRepository contract", () => {
+  it("persists report aggregates with the shared contract", () =>
+    verifyWeeklyReportRepository(async () => {
+      const driver = await SqlJsDriver.create();
+      await migrate(driver);
+      return new SqliteWeeklyReportRepository(driver);
+    }));
+
+  it("upgrades V1 without losing excluded records and persists reports across restart", async () => {
+    const driver = await SqlJsDriver.create();
+    for (const statement of schemaMigrations[0].statements)
+      await driver.execute(statement);
+    await driver.execute(
+      "INSERT INTO schema_migrations(version,applied_at) VALUES (1,?)",
+      ["2026-07-30T08:00:00.000Z"],
+    );
+    const workEntries = new SqliteWorkEntryRepository(driver);
+    const excluded = createWorkEntry({
+      id: "excluded-v1",
+      content: "保留明确排除状态",
+      recordDate: "2026-07-29",
+      includeInReport: false,
+      localOwnerId: "owner",
+      deviceId: "device",
+    });
+    await workEntries.save(excluded);
+    await migrate(driver);
+    expect(await workEntries.findById(excluded.id)).toMatchObject({
+      includeInReport: false,
+    });
+
+    const included = createWorkEntry({
+      id: "included-v2",
+      content: "生成并持久化周报",
+      recordDate: "2026-07-30",
+      localOwnerId: "owner",
+      deviceId: "device",
+    });
+    await workEntries.save(included);
+    const week = getWeekInfo("2026-07-30");
+    const aggregate = generateWeeklyReport([included], week, {
+      id: "persisted-report",
+    });
+    await new SqliteWeeklyReportRepository(driver).save(aggregate);
+    const restarted = await SqlJsDriver.create(await driver.export());
+    await migrate(restarted);
+    expect(
+      await new SqliteWeeklyReportRepository(restarted).findByWeek(week.id),
+    ).toEqual(aggregate);
+  });
+
+  it("rolls back every V2 structure when a migration statement fails", async () => {
+    const base = await SqlJsDriver.create();
+    for (const statement of schemaMigrations[0].statements)
+      await base.execute(statement);
+    await base.execute(
+      "INSERT INTO schema_migrations(version,applied_at) VALUES (1,?)",
+      ["2026-07-30T08:00:00.000Z"],
+    );
+    const failing: SqliteDriver = {
+      execute: async (sql, params) => {
+        if (sql.includes("CREATE TABLE IF NOT EXISTS weekly_report_sources")) {
+          throw new Error("injected migration failure");
+        }
+        await base.execute(sql, params);
+      },
+      select: (sql, params) => base.select(sql, params),
+    };
+    await expect(migrate(failing)).rejects.toThrow("Schema V2迁移失败");
+    expect(
+      await base.select(
+        "SELECT version FROM schema_migrations ORDER BY version",
+      ),
     ).toEqual([{ version: 1 }]);
+    expect(
+      await base.select<{ count: number }>(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='weekly_reports'",
+      ),
+    ).toEqual([{ count: 0 }]);
   });
 });

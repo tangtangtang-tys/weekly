@@ -22,7 +22,6 @@ import {
   Clipboard,
   Copy,
   Database,
-  FileText,
   FilterX,
   Info,
   ListTodo,
@@ -46,8 +45,20 @@ import {
   type WeekInfo,
   type WorkEntry,
   type WorkEntryCategory,
+  reportSectionOrder,
+  reportSectionTitles,
+  sourceEntriesChanged,
+  type WeeklyReportAggregate,
 } from "@weekly/domain";
+import { WeeklyReportApplication } from "@weekly/application";
+import {
+  weeklyReportFileName,
+  weeklyReportToHtml,
+  weeklyReportToMarkdown,
+  weeklyReportToPlainText,
+} from "@weekly/editor";
 import OnboardingDialog from "./components/OnboardingDialog.vue";
+import WeeklyReportPane from "./components/WeeklyReportPane.vue";
 import {
   defaultPreferences,
   loadPreferences,
@@ -86,7 +97,17 @@ const settingsDraft = ref<AppPreferences>({ ...preferences.value });
 const showOnboarding = ref(!preferences.value.onboardingCompleted);
 const showSettings = ref(false);
 const context = shallowRef<RepositoryContext | null>(null);
+const reportApplication = shallowRef<WeeklyReportApplication | null>(null);
 const entries = ref<WorkEntry[]>([]);
+const reportDraft = ref<WeeklyReportAggregate | null>(null);
+const persistedReport = ref<WeeklyReportAggregate | null>(null);
+const reportSaveState = ref<"idle" | "saving" | "saved" | "error">("idle");
+const reportBusy = ref(false);
+const compactPane = ref<"records" | "report">("records");
+let reportSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let reportEditToken = 0;
+let reportSaveInFlight = false;
+const reportSaveWaiters: Array<() => void> = [];
 const selectedWeek = ref<WeekInfo>(
   getWeekInfo(today, preferences.value.weekStartDay, timeZone),
 );
@@ -95,7 +116,7 @@ const errorMessage = ref("");
 const feedback = ref("");
 
 const content = ref("");
-const category = ref<WorkEntryCategory>("in_progress");
+const category = ref<WorkEntryCategory>("completed");
 const recordDate = ref(today);
 const projectTagsText = ref("");
 const includeInReport = ref(true);
@@ -167,9 +188,22 @@ const includedCount = computed(
 const repositoryLabel = computed(() =>
   context.value?.mode === "sqlite" ? "SQLite 本地保存" : "浏览器内存模式",
 );
+const reportSourcesChanged = computed(() =>
+  persistedReport.value
+    ? sourceEntriesChanged(
+        persistedReport.value.sources,
+        entries.value,
+        selectedWeek.value.id,
+      )
+    : false,
+);
 
 onMounted(() => void initialize());
-onBeforeUnmount(clearUndoTimer);
+onBeforeUnmount(() => {
+  clearUndoTimer();
+  if (reportSaveTimer) clearTimeout(reportSaveTimer);
+  void saveReportDraft();
+});
 
 watch(selectedIsFuture, (future) => {
   if (future) category.value = "next_plan";
@@ -180,7 +214,11 @@ async function initialize(): Promise<void> {
   errorMessage.value = "";
   try {
     context.value = await createRepository();
-    await refresh();
+    reportApplication.value = new WeeklyReportApplication(
+      context.value.repository,
+      context.value.reportRepository,
+    );
+    await Promise.all([refresh(), loadReport()]);
     if (context.value.mode === "sqlite") {
       await runNativeVerification(
         context.value.repository,
@@ -191,6 +229,13 @@ async function initialize(): Promise<void> {
   } catch (error) {
     fail(error, "本地数据加载失败，请重试");
   }
+}
+
+async function loadReport(): Promise<void> {
+  const aggregate = await reportApplication.value?.load(selectedWeek.value.id);
+  persistedReport.value = aggregate ?? null;
+  reportDraft.value = aggregate ? ensureEditorSections(aggregate) : null;
+  reportSaveState.value = aggregate ? "saved" : "idle";
 }
 
 async function refresh(): Promise<void> {
@@ -205,7 +250,10 @@ async function shiftSelectedWeek(amount: number): Promise<void> {
   recordDate.value = dateForSelectedWeek(selectedWeek.value);
   editingId.value = null;
   editDraft.value = null;
-  await runAction(refresh, "切换周失败");
+  await runAction(async () => {
+    await refresh();
+    await loadReport();
+  }, "切换周失败");
 }
 
 async function goToCurrentWeek(): Promise<void> {
@@ -213,7 +261,234 @@ async function goToCurrentWeek(): Promise<void> {
   recordDate.value = today;
   editingId.value = null;
   editDraft.value = null;
-  await runAction(refresh, "返回本周失败");
+  await runAction(async () => {
+    await refresh();
+    await loadReport();
+  }, "返回本周失败");
+}
+
+async function generateReport(): Promise<void> {
+  if (!reportApplication.value || selectedIsFuture.value) return;
+  reportBusy.value = true;
+  try {
+    const generated = await reportApplication.value.generate(
+      selectedWeek.value,
+      getIdentity("weekly-device-id"),
+    );
+    persistedReport.value = generated;
+    reportDraft.value = ensureEditorSections(generated);
+    reportSaveState.value = "saved";
+    compactPane.value = "report";
+    feedback.value = "本周周报已生成";
+    await nextTick();
+    document
+      .getElementById("weekly-report-pane")
+      ?.focus({ preventScroll: false });
+    document
+      .getElementById("weekly-report-pane")
+      ?.scrollIntoView({ block: "start" });
+  } catch (error) {
+    feedback.value = errorText(error, "周报生成失败，请重试");
+  } finally {
+    reportBusy.value = false;
+  }
+}
+
+function scheduleReportSave(): void {
+  reportEditToken += 1;
+  reportSaveState.value = "saving";
+  if (reportSaveTimer) clearTimeout(reportSaveTimer);
+  reportSaveTimer = setTimeout(() => void saveReportDraft(), 650);
+}
+
+async function saveReportDraft(): Promise<void> {
+  if (!reportDraft.value || !persistedReport.value || !reportApplication.value)
+    return;
+  if (reportSaveInFlight) {
+    await new Promise<void>((resolve) => reportSaveWaiters.push(resolve));
+    if (reportSaveState.value === "saving") await saveReportDraft();
+    return;
+  }
+  if (reportSaveTimer) clearTimeout(reportSaveTimer);
+  reportSaveTimer = null;
+  const token = reportEditToken;
+  const expectedVersion = persistedReport.value.report.version;
+  reportSaveInFlight = true;
+  reportSaveState.value = "saving";
+  try {
+    const draft = cloneReportAggregate(reportDraft.value);
+    const saved = await reportApplication.value.saveDraft(
+      draft,
+      expectedVersion,
+    );
+    persistedReport.value = saved;
+    if (token === reportEditToken) {
+      reportDraft.value = ensureEditorSections(saved);
+      reportSaveState.value = "saved";
+    } else {
+      reportSaveTimer = setTimeout(() => void saveReportDraft(), 0);
+    }
+  } catch (error) {
+    reportSaveState.value = "error";
+    errorMessage.value = errorText(error, "周报保存失败，请重试");
+  } finally {
+    reportSaveInFlight = false;
+    for (const resolve of reportSaveWaiters.splice(0)) resolve();
+  }
+}
+
+function cloneReportAggregate(
+  aggregate: WeeklyReportAggregate,
+): WeeklyReportAggregate {
+  return {
+    report: { ...aggregate.report },
+    sections: aggregate.sections.map((section) => ({ ...section })),
+    sources: aggregate.sources.map((source) => ({ ...source })),
+  };
+}
+
+async function incrementReport(): Promise<void> {
+  if (!reportApplication.value) return;
+  await saveReportDraft();
+  reportBusy.value = true;
+  try {
+    const result = await reportApplication.value.increment(selectedWeek.value);
+    persistedReport.value = result.aggregate;
+    reportDraft.value = ensureEditorSections(result.aggregate);
+    reportSaveState.value = "saved";
+    feedback.value = result.changed
+      ? "新增记录已补充到周报"
+      : "没有需要补充的新记录";
+  } catch (error) {
+    feedback.value = errorText(error, "增量补充失败，请重试");
+  } finally {
+    reportBusy.value = false;
+  }
+}
+
+async function regenerateReport(): Promise<void> {
+  if (!reportApplication.value) return;
+  await saveReportDraft();
+  reportBusy.value = true;
+  try {
+    const regenerated = await reportApplication.value.regenerate(
+      selectedWeek.value,
+      getIdentity("weekly-device-id"),
+    );
+    persistedReport.value = regenerated;
+    reportDraft.value = ensureEditorSections(regenerated);
+    reportSaveState.value = "saved";
+    feedback.value = "周报已重新生成，原内容已保存为快照";
+  } catch (error) {
+    feedback.value = errorText(error, "重新生成失败，原周报已保留");
+  } finally {
+    reportBusy.value = false;
+  }
+}
+
+async function copyReport(
+  format: "plain" | "markdown" | "rich",
+): Promise<void> {
+  if (!(await ensureReportSaved())) return;
+  const aggregate = persistedReport.value!;
+  try {
+    if (
+      format === "rich" &&
+      typeof ClipboardItem !== "undefined" &&
+      navigator.clipboard?.write
+    ) {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/html": new Blob([weeklyReportToHtml(aggregate)], {
+            type: "text/html",
+          }),
+          "text/plain": new Blob([weeklyReportToPlainText(aggregate)], {
+            type: "text/plain",
+          }),
+        }),
+      ]);
+    } else {
+      const text =
+        format === "markdown"
+          ? weeklyReportToMarkdown(aggregate)
+          : weeklyReportToPlainText(aggregate);
+      await navigator.clipboard.writeText(text);
+    }
+    feedback.value = "周报已复制到剪贴板";
+  } catch {
+    feedback.value = "复制失败，请检查系统剪贴板权限后重试";
+  }
+}
+
+async function exportReport(format: "md" | "txt"): Promise<void> {
+  if (!(await ensureReportSaved())) return;
+  const aggregate = persistedReport.value!;
+  const content =
+    format === "md"
+      ? weeklyReportToMarkdown(aggregate)
+      : weeklyReportToPlainText(aggregate);
+  const fileName = weeklyReportFileName(aggregate, format);
+  try {
+    if (context.value?.mode === "sqlite") {
+      const [{ save }, { writeTextFile }] = await Promise.all([
+        import("@tauri-apps/plugin-dialog"),
+        import("@tauri-apps/plugin-fs"),
+      ]);
+      const path = await save({
+        defaultPath: fileName,
+        filters: [
+          {
+            name: format === "md" ? "Markdown" : "纯文本",
+            extensions: [format],
+          },
+        ],
+      });
+      if (!path) return;
+      await writeTextFile(path, content);
+      feedback.value = `周报已导出为 ${format.toUpperCase()}`;
+      return;
+    }
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = fileName;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    feedback.value = `周报已导出为 ${format.toUpperCase()}`;
+  } catch {
+    feedback.value = "周报导出失败，请重试";
+  }
+}
+
+async function ensureReportSaved(): Promise<boolean> {
+  await saveReportDraft();
+  return reportSaveState.value !== "error" && Boolean(persistedReport.value);
+}
+
+function ensureEditorSections(
+  aggregate: WeeklyReportAggregate,
+): WeeklyReportAggregate {
+  const copy = structuredClone(aggregate);
+  const now = new Date().toISOString();
+  for (const [sortOrder, sectionType] of reportSectionOrder.entries()) {
+    if (!copy.sections.some((section) => section.sectionType === sectionType)) {
+      copy.sections.push({
+        id: crypto.randomUUID(),
+        reportId: copy.report.id,
+        sectionType,
+        title: reportSectionTitles[sectionType],
+        content: "",
+        sortOrder,
+        createdAt: now,
+        updatedAt: now,
+        version: 0,
+        deletedAt: null,
+      });
+    }
+  }
+  copy.sections.sort((left, right) => left.sortOrder - right.sortOrder);
+  return copy;
 }
 
 function focusComposer(): void {
@@ -512,6 +787,7 @@ async function applyPreferences(draft: AppPreferences): Promise<void> {
       timeZone,
     );
     await refresh();
+    await loadReport();
     return;
   }
   await runAction(async () => {
@@ -535,6 +811,7 @@ async function applyPreferences(draft: AppPreferences): Promise<void> {
     );
     recordDate.value = dateForSelectedWeek(selectedWeek.value);
     await refresh();
+    await loadReport();
   }, "周起始日更新失败");
 }
 
@@ -698,14 +975,37 @@ function categoryLabel(value: WorkEntryCategory): string {
           <button type="button" @click="initialize">重新加载</button>
         </p>
 
-        <div class="workbench-grid">
+        <div class="compact-pane-switch" role="tablist" aria-label="工作台视图">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="compactPane === 'records'"
+            :class="{ active: compactPane === 'records' }"
+            @click="compactPane = 'records'"
+          >
+            工作记录
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="compactPane === 'report'"
+            :class="{ active: compactPane === 'report' }"
+            @click="compactPane = 'report'"
+          >
+            周报
+          </button>
+        </div>
+
+        <div class="workbench-grid" :data-compact-pane="compactPane">
           <section class="records-pane" aria-labelledby="records-heading">
             <div class="pane-heading">
               <div>
                 <p class="eyebrow">工作记录</p>
                 <h1 id="records-heading">整理这一周的进展</h1>
               </div>
-              <span>{{ filteredEntries.length }}/{{ entries.length }}</span>
+              <span
+                >共 {{ entries.length }} 条 · {{ includedCount }} 条纳入</span
+              >
             </div>
 
             <form class="composer" @submit.prevent="addEntry">
@@ -985,6 +1285,15 @@ function categoryLabel(value: WorkEntryCategory): string {
                         <span>手动记录</span>
                         <span
                           v-if="
+                            persistedReport?.sources.some(
+                              (source) => source.workEntryId === entry.id,
+                            )
+                          "
+                          class="referenced-badge"
+                          >已引用</span
+                        >
+                        <span
+                          v-if="
                             hasPotentialDuplicate(
                               entries,
                               entry.content,
@@ -1049,28 +1358,22 @@ function categoryLabel(value: WorkEntryCategory): string {
             </div>
           </section>
 
-          <aside class="report-pane" aria-labelledby="report-heading">
-            <div class="report-surface">
-              <div class="report-empty-icon"><FileText :size="26" /></div>
-              <p class="eyebrow">本周周报</p>
-              <h2 id="report-heading">
-                {{
-                  selectedIsFuture
-                    ? "未来周暂不生成工作总结"
-                    : "本周周报尚未创建"
-                }}
-              </h2>
-              <p v-if="selectedIsFuture">当前周只记录下周计划。</p>
-              <p v-else-if="includedCount">
-                已有 {{ includedCount }} 条记录准备纳入周报。
-              </p>
-              <p v-else>纳入至少一条工作记录后即可开始整理。</p>
-              <div class="report-facts">
-                <span><Check :size="14" />记录已本地保存</span>
-                <span><Database :size="14" />{{ repositoryLabel }}</span>
-              </div>
-            </div>
-          </aside>
+          <WeeklyReportPane
+            v-model="reportDraft"
+            :included-count="includedCount"
+            :total-count="entries.length"
+            :save-state="reportSaveState"
+            :source-changed="reportSourcesChanged"
+            :busy="reportBusy"
+            :can-generate="!selectedIsFuture && includedCount > 0"
+            @generate="generateReport"
+            @edit="scheduleReportSave"
+            @increment="incrementReport"
+            @regenerate="regenerateReport"
+            @retry="saveReportDraft"
+            @copy="copyReport"
+            @export="exportReport"
+          />
         </div>
       </main>
     </div>

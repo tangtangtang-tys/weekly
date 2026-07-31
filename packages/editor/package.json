@@ -6,6 +6,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@weekly/domain": "workspace:*",
     "@tiptap/core": "^3.0.9",
     "@tiptap/starter-kit": "^3.0.9"
   }

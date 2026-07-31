@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./contract": "./src/contract.ts"
+    "./contract": "./src/contract.ts",
+    "./report-contract": "./src/report-contract.ts"
   },
   "dependencies": {
     "@weekly/domain": "workspace:*"

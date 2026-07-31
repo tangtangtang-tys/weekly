@@ -1,6 +1,6 @@
 [package]
 name = "weekly"
-version = "0.0.1"
+version = "0.2.0"
 description = "Local-first weekly report desktop app"
 authors = ["Weekly contributors"]
 edition = "2021"
@@ -17,4 +17,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
 tauri-plugin-sql = { version = "2", features = ["sqlite"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
 keyring = { version = "3", features = ["apple-native"] }

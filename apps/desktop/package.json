@@ -1,6 +1,6 @@
 {
   "name": "@weekly/desktop",
-  "version": "0.0.1",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,11 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.7.0",
+    "@tauri-apps/plugin-dialog": "^2.0.0",
+    "@tauri-apps/plugin-fs": "^2.0.0",
+    "@weekly/application": "workspace:*",
     "@weekly/domain": "workspace:*",
+    "@weekly/editor": "workspace:*",
     "@weekly/local-sqlite": "workspace:*",
     "@weekly/repository-contracts": "workspace:*",
     "@weekly/secure-credential": "workspace:*",

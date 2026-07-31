@@ -81,7 +81,7 @@ describe("WorkEntry", () => {
       createdByDeviceId: "device-1",
       lastModifiedDeviceId: "device-1",
       content: "完成阶段1记录闭环",
-      category: "in_progress",
+      category: "completed",
       weekId: "week:2026-07-27:1",
       projectTagIds: [],
       includeInReport: true,

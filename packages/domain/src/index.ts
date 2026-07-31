@@ -5,6 +5,8 @@ export const workEntryCategories = [
   "next_plan",
 ] as const;
 
+export * from "./weekly-report";
+
 export type WorkEntryCategory = (typeof workEntryCategories)[number];
 export type WeekStartDay = 1 | 7;
 export type SyncStatus =
@@ -191,7 +193,7 @@ export function createWorkEntry(input: CreateWorkEntryInput): WorkEntry {
     syncStatus: "local_only",
     lastSyncedAt: null,
     content: input.content.trim(),
-    category: input.category ?? "in_progress",
+    category: input.category ?? "completed",
     recordDate,
     weekId: getWeekId(recordDate, input.weekStartDay ?? 1, input.timeZone),
     projectTagIds,

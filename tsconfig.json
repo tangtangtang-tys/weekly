@@ -2,6 +2,7 @@
   "files": [],
   "references": [
     { "path": "packages/domain" },
+    { "path": "packages/application" },
     { "path": "packages/repository-contracts" },
     { "path": "packages/local-sqlite" },
     { "path": "packages/ai" },
